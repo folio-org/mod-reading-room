@@ -12,6 +12,7 @@
 
 ### Tech Debt
 * Add tests for access log search by created date range ([MODRR-50](https://folio-org.atlassian.net/browse/MODRR-50))
+* Document access log metadata, search, sort and validation errors ([MODRR-51](https://folio-org.atlassian.net/browse/MODRR-51))
 
 ### Dependencies
 

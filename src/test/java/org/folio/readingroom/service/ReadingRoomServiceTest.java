@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,6 +38,7 @@ import org.folio.spring.exception.NotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -210,6 +212,8 @@ class ReadingRoomServiceTest {
   void createAccessLog_success() {
     var accessLog = createAccessLog(READING_ROOM_ID, AccessLog.ActionEnum.ALLOWED);
     var accessLogEntity = createAccessLogEntity(accessLog);
+    when(readingRoomRepository.findById(READING_ROOM_ID))
+      .thenReturn(Optional.of(HelperUtils.createReadingRoomEntity()));
     when(accessLogRepository.save(any())).thenReturn(accessLogEntity);
     when(accessLogRepository.findById(any())).thenReturn(Optional.empty());
     when(readingRoomMapper.toDto(accessLogEntity)).thenReturn(accessLog);
@@ -227,9 +231,37 @@ class ReadingRoomServiceTest {
   void createAccessLog_AccessLogAlreadyExists() {
     var accessLog = createAccessLog(READING_ROOM_ID, AccessLog.ActionEnum.ALLOWED);
     var accessLogEntity = createAccessLogEntity(accessLog);
+    when(readingRoomRepository.findById(READING_ROOM_ID))
+      .thenReturn(Optional.of(HelperUtils.createReadingRoomEntity()));
     when(accessLogRepository.findById(any())).thenReturn(Optional.of(accessLogEntity));
     assertThrows(ResourceAlreadyExistException.class, () ->
       readingRoomService.createAccessLog(READING_ROOM_ID, accessLog));
+  }
+
+  @Test
+  void createAccessLog_ReadingRoomNotFound() {
+    var accessLog = createAccessLog(UUID.randomUUID(), AccessLog.ActionEnum.ALLOWED);
+    when(readingRoomRepository.findById(READING_ROOM_ID)).thenReturn(Optional.empty());
+    var exception = assertThrows(NotFoundException.class, () ->
+      readingRoomService.createAccessLog(READING_ROOM_ID, accessLog));
+    assertEquals("Reading room with id " + READING_ROOM_ID + " doesn't exists", exception.getMessage());
+    verify(accessLogRepository, never()).save(any());
+  }
+
+  @Test
+  void createAccessLog_WithoutId_GeneratesIdAndSkipsDuplicateCheck() {
+    var accessLog = createAccessLog(null, AccessLog.ActionEnum.ALLOWED);
+    var accessLogEntity = new AccessLogEntity();
+    when(readingRoomRepository.findById(READING_ROOM_ID))
+      .thenReturn(Optional.of(HelperUtils.createReadingRoomEntity()));
+    when(readingRoomMapper.toEntity(any(AccessLog.class))).thenReturn(accessLogEntity);
+    when(accessLogRepository.save(accessLogEntity)).thenReturn(accessLogEntity);
+    when(readingRoomMapper.toDto(accessLogEntity)).thenReturn(accessLog);
+    readingRoomService.createAccessLog(READING_ROOM_ID, accessLog);
+    var captor = ArgumentCaptor.forClass(AccessLog.class);
+    verify(readingRoomMapper).toEntity(captor.capture());
+    assertNotNull(captor.getValue().getId());
+    verify(accessLogRepository, never()).findById(any());
   }
 
   @Test

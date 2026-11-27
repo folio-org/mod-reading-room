@@ -95,7 +95,12 @@ public class ReadingRoomServiceImpl implements ReadingRoomService {
       throw new IdMismatchException(
         "The reading room ID provided in the request URL does not match the ID of the resource in the request body");
     }
-    checkAccessLogExistsAndThrow(accessLog.getId());
+    getReadingRoomByIdOrThrow(readingRoomId);
+    if (accessLog.getId() == null) {
+      accessLog.setId(UUID.randomUUID());
+    } else {
+      checkAccessLogExistsAndThrow(accessLog.getId());
+    }
     var accessLogEntity = accessLogRepository.save(mapper.toEntity(accessLog));
     return mapper.toDto(accessLogEntity);
   }

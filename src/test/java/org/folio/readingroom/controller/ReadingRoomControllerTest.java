@@ -22,6 +22,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -32,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Duration;
 import java.time.Instant;
@@ -48,6 +50,8 @@ import org.folio.readingroom.repository.PatronPermissionRepository;
 import org.folio.readingroom.repository.ReadingRoomRepository;
 import org.folio.spring.integration.XOkapiHeaders;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -57,6 +61,7 @@ import org.springframework.test.web.servlet.ResultActions;
 class ReadingRoomControllerTest extends BaseIT {
 
   private static final String UTC_MILLIS_PATTERN = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z";
+  private static final String UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
   @Autowired
   private ReadingRoomRepository readingRoomRepository;
@@ -685,7 +690,166 @@ class ReadingRoomControllerTest extends BaseIT {
         .headers(defaultHeaders())
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.APPLICATION_JSON))
-      .andExpect(status().is(409));
+      .andExpect(status().is(409))
+      .andExpect(jsonPath("$.errors[0].message", is("Access log with id " + accessLog.getId() + " already exists")));
+  }
+
+  @Test
+  void testCreateAccessLogWithEmptyBody_returns422NamingEachRequiredField() throws Exception {
+    prepareReadingRoom();
+    postAccessLogJson(READING_ROOM_ID, "{}")
+      .andExpect(status().is(422))
+      .andExpect(jsonPath("$.total_records", is(6)))
+      .andExpect(jsonPath("$.errors[*].code", everyItem(is("VALIDATION_ERROR"))))
+      .andExpect(jsonPath("$.errors[*].message", containsInAnyOrder("readingRoomId must not be null",
+        "readingRoomName must not be null", "servicePointId must not be null", "userId must not be null",
+        "patronId must not be null", "action must not be null")));
+    assertAccessLogCount(0);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"readingRoomName", "servicePointId", "userId", "patronId", "action"})
+  void testCreateAccessLogWithRequiredFieldMissingOrNull_returns422NamingIt(String field) throws Exception {
+    prepareReadingRoom();
+    var withoutField = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED));
+    withoutField.remove(field);
+    var withNullField = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).putNull(field);
+    for (var json : List.of(withoutField, withNullField)) {
+      postAccessLogJson(READING_ROOM_ID, json.toString())
+        .andExpect(status().is(422))
+        .andExpect(jsonPath("$.total_records", is(1)))
+        .andExpect(jsonPath("$.errors[0].message", is(field + " must not be null")));
+    }
+    assertAccessLogCount(0);
+  }
+
+  @Test
+  void testCreateAccessLogWithEmptyReadingRoomName_returns422() throws Exception {
+    prepareReadingRoom();
+    postAccessLog(createAccessLog(UUID.randomUUID(), ALLOWED).readingRoomName(""), defaultHeaders())
+      .andExpect(status().is(422))
+      .andExpect(jsonPath("$.errors[0].message", is("readingRoomName size must be between 1 and 2147483647")));
+    assertAccessLogCount(0);
+  }
+
+  @Test
+  void testCreateAccessLogForUnknownReadingRoom_returns404() throws Exception {
+    removeReadingRoomIfExists();
+    postAccessLog(createAccessLog(UUID.randomUUID(), ALLOWED), defaultHeaders())
+      .andExpect(status().isNotFound())
+      .andExpect(jsonPath("$.errors[0].code", is("NOT_FOUND_ERROR")))
+      .andExpect(jsonPath("$.errors[0].message", is("Reading room with id " + READING_ROOM_ID + " doesn't exists")));
+    assertAccessLogCount(0);
+  }
+
+  @Test
+  void testCreateAccessLogWithMismatchAndUnknownReadingRoom_returns422() throws Exception {
+    removeReadingRoomIfExists();
+    postAccessLogJson(UUID.randomUUID(), accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).toString())
+      .andExpect(status().is(422))
+      .andExpect(jsonPath("$.errors[0].message", is("The reading room ID provided in the request URL does not match"
+        + " the ID of the resource in the request body")));
+  }
+
+  @Test
+  void testCreateAccessLogWithoutId_returns201WithGeneratedId() throws Exception {
+    prepareReadingRoom();
+    var body = postAccessLog(createAccessLog(null, ALLOWED), defaultHeaders())
+      .andExpect(status().isCreated())
+      .andExpect(jsonPath("$.id", matchesPattern(UUID_PATTERN)))
+      .andReturn().getResponse().getContentAsString();
+    assertTrue(getAccessLogIds(null).contains(JsonPath.<String>read(body, "$.id")));
+  }
+
+  @Test
+  void testCreateAccessLogWithNullId_returns201WithGeneratedId() throws Exception {
+    prepareReadingRoom();
+    var json = accessLogJson(createAccessLog(null, ALLOWED)).putNull("id").toString();
+    var body = postAccessLogJson(READING_ROOM_ID, json)
+      .andExpect(status().isCreated())
+      .andExpect(jsonPath("$.id", matchesPattern(UUID_PATTERN)))
+      .andReturn().getResponse().getContentAsString();
+    assertTrue(getAccessLogIds(null).contains(JsonPath.<String>read(body, "$.id")));
+  }
+
+  @Test
+  void testCreateAccessLogForSoftDeletedReadingRoom_returns201() throws Exception {
+    prepareReadingRoom();
+    this.mockMvc.perform(delete("/reading-room/" + READING_ROOM_ID).headers(defaultHeaders()))
+      .andExpect(status().isNoContent());
+    postAccessLog(createAccessLog(UUID.randomUUID(), ALLOWED), defaultHeaders())
+      .andExpect(status().isCreated());
+  }
+
+  @Test
+  void testCreateAccessLogWithMalformedUuid_returns400NamingField() throws Exception {
+    prepareReadingRoom();
+    var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("userId", "abc");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "userId must be a valid UUID");
+    assertAccessLogCount(0);
+  }
+
+  @Test
+  void testCreateAccessLogWithNumberAsUuid_returns400NamingField() throws Exception {
+    prepareReadingRoom();
+    var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("userId", 5);
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "userId must be a valid UUID");
+  }
+
+  @Test
+  void testCreateAccessLogWithUnknownAction_returns400NamingField() throws Exception {
+    prepareReadingRoom();
+    var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("action", "MAYBE");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "action must be one of [ALLOWED, DENIED]");
+  }
+
+  @Test
+  void testCreateAccessLogWithLowercaseAction_returns400NamingField() throws Exception {
+    prepareReadingRoom();
+    var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("action", "allowed");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "action must be one of [ALLOWED, DENIED]");
+  }
+
+  @Test
+  void testCreateAccessLogWithMalformedNestedUuid_returns400NamingPath() throws Exception {
+    prepareReadingRoom();
+    var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED));
+    json.putObject("metadata").put("createdByUserId", "abc");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()),
+      "metadata.createdByUserId must be a valid UUID");
+  }
+
+  @Test
+  void testCreateAccessLogWithInvalidJson_returns400() throws Exception {
+    prepareReadingRoom();
+    postAccessLogJson(READING_ROOM_ID, "{not json")
+      .andExpect(status().isBadRequest())
+      .andExpect(jsonPath("$.errors[0].code", is("VALIDATION_ERROR")));
+  }
+
+  @Test
+  void testCreateAccessLogWithSyntaxErrorInNestedObject_returns400WithParseMessage() throws Exception {
+    prepareReadingRoom();
+    var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).toString();
+    var brokenJson = json.substring(0, json.length() - 1) + ",\"metadata\":{\"createdByUserId\" \"abc\"}}";
+    postAccessLogJson(READING_ROOM_ID, brokenJson)
+      .andExpect(status().isBadRequest())
+      .andExpect(jsonPath("$.errors[0].code", is("VALIDATION_ERROR")))
+      .andExpect(jsonPath("$.errors[0].message", startsWith("JSON parse error")));
+  }
+
+  @Test
+  void testCreateReadingRoomWithMalformedId_returns400NamingField() throws Exception {
+    removeReadingRoomIfExists();
+    var readingRoom = createReadingRoom(READING_ROOM_ID, false)
+      .servicePoints(Set.of(createServicePoint(SERVICE_POINT_ID1, SERVICE_POINT_NAME1)));
+    ObjectNode json = OBJECT_MAPPER.valueToTree(readingRoom);
+    json.put("id", "abc");
+    assertBadRequest(this.mockMvc.perform(post("/reading-room")
+        .content(json.toString())
+        .headers(defaultHeaders())
+        .contentType(MediaType.APPLICATION_JSON)
+        .accept(MediaType.APPLICATION_JSON)), "id must be a valid UUID");
   }
 
   @Test
@@ -959,6 +1123,25 @@ class ReadingRoomControllerTest extends BaseIT {
       .andExpect(status().isCreated());
   }
 
+  private void prepareReadingRoom() throws Exception {
+    removeReadingRoomIfExists();
+    createReadingRoomWithServicePoint(READING_ROOM_ID, SERVICE_POINT_ID1);
+  }
+
+  private List<String> getAccessLogIds(String query) throws Exception {
+    var request = get("/reading-room/access-log")
+      .param("limit", "100")
+      .headers(defaultHeaders())
+      .accept(MediaType.APPLICATION_JSON);
+    if (query != null) {
+      request.param("query", query);
+    }
+    var body = this.mockMvc.perform(request)
+      .andExpect(status().isOk())
+      .andReturn().getResponse().getContentAsString();
+    return JsonPath.read(body, "$.accessLogs[*].id");
+  }
+
   private ResultActions postAccessLog(AccessLog accessLog, HttpHeaders headers) throws Exception {
     return this.mockMvc.perform(
       post("/reading-room/" + accessLog.getReadingRoomId() + "/access-log")
@@ -966,6 +1149,33 @@ class ReadingRoomControllerTest extends BaseIT {
         .headers(headers)
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaType.APPLICATION_JSON));
+  }
+
+  private ResultActions postAccessLogJson(UUID readingRoomId, String json) throws Exception {
+    return this.mockMvc.perform(
+      post("/reading-room/" + readingRoomId + "/access-log")
+        .content(json)
+        .headers(defaultHeaders())
+        .contentType(MediaType.APPLICATION_JSON)
+        .accept(MediaType.APPLICATION_JSON));
+  }
+
+  private static ObjectNode accessLogJson(AccessLog accessLog) {
+    return OBJECT_MAPPER.valueToTree(accessLog);
+  }
+
+  private void assertAccessLogCount(int expected) throws Exception {
+    this.mockMvc.perform(get("/reading-room/access-log")
+        .headers(defaultHeaders())
+        .accept(MediaType.APPLICATION_JSON))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.totalRecords", is(expected)));
+  }
+
+  private static void assertBadRequest(ResultActions result, String message) throws Exception {
+    result.andExpect(status().isBadRequest())
+      .andExpect(jsonPath("$.errors[0].code", is("VALIDATION_ERROR")))
+      .andExpect(jsonPath("$.errors[0].message", is(message)));
   }
 
   private static String okapiUserId() {

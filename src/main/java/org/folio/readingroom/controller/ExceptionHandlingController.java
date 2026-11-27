@@ -8,7 +8,9 @@ import static org.folio.readingroom.utils.ErrorHelper.ErrorCode.VALIDATION_ERROR
 import static org.folio.readingroom.utils.ErrorHelper.createExternalError;
 import static org.folio.readingroom.utils.ErrorHelper.createInternalError;
 
-import java.util.Objects;
+import java.util.Arrays;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.extern.log4j.Log4j2;
 import org.folio.readingroom.domain.dto.Error;
 import org.folio.readingroom.domain.dto.Errors;
@@ -27,6 +29,9 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.exc.MismatchedInputException;
+import tools.jackson.databind.exc.ValueInstantiationException;
 
 @RestControllerAdvice
 @Log4j2
@@ -62,11 +67,12 @@ public class ExceptionHandlingController {
   public Errors handleDataIntegrityViolationException(DataIntegrityViolationException ex) {
     logExceptionMessage(ex);
     Throwable rootCause = ex.getRootCause();
-    if (rootCause != null && rootCause.getMessage().contains("violates foreign key constraint")) {
+    if (rootCause != null && rootCause.getMessage() != null
+      && rootCause.getMessage().contains("violates foreign key constraint")) {
       return createExternalError("Foreign key constraint violation:"
         + " The referenced data does not exist.", DUPLICATE_ERROR);
     }
-    return createExternalError(Objects.requireNonNull(ex.getRootCause()).getMessage(), DUPLICATE_ERROR);
+    return createExternalError("Data integrity violation: the record conflicts with existing data.", DUPLICATE_ERROR);
   }
 
   @ResponseStatus(HttpStatus.BAD_GATEWAY)
@@ -80,12 +86,24 @@ public class ExceptionHandlingController {
   @ExceptionHandler({
     MissingServletRequestParameterException.class,
     MethodArgumentTypeMismatchException.class,
-    HttpMessageNotReadableException.class,
     IllegalArgumentException.class
   })
   public Errors handleValidationErrors(Exception ex) {
     logExceptionMessage(ex);
     return createExternalError(ex.getMessage(), VALIDATION_ERROR);
+  }
+
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  @ExceptionHandler(HttpMessageNotReadableException.class)
+  public Errors handleHttpMessageNotReadableException(HttpMessageNotReadableException ex) {
+    logExceptionMessage(ex);
+    var message = Optional.ofNullable(ex.getCause())
+      // only a value Jackson could not bind names a field; a JSON syntax error keeps the parser's own message
+      .filter(DatabindException.class::isInstance)
+      .map(DatabindException.class::cast)
+      .flatMap(ExceptionHandlingController::describeInvalidField)
+      .orElseGet(ex::getMessage);
+    return createExternalError(message, VALIDATION_ERROR);
   }
 
   @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -129,6 +147,42 @@ public class ExceptionHandlingController {
   public Errors handleIdMismatchException(IdMismatchException ex) {
     logExceptionMessage(ex);
     return createExternalError(ex.getMessage(), VALIDATION_ERROR);
+  }
+
+  /**
+   * Names the field Jackson could not read, such as {@code userId must be a valid UUID}, so that the response
+   * neither leaves the field out nor shows Java class names. Empty when the error has no field path.
+   */
+  private static Optional<String> describeInvalidField(DatabindException ex) {
+    var field = new StringBuilder();
+    for (var reference : ex.getPath()) {
+      if (reference.getPropertyName() != null) {
+        field.append(field.isEmpty() ? "" : ".").append(reference.getPropertyName());
+      } else if (reference.getIndex() >= 0) {
+        field.append('[').append(reference.getIndex()).append(']');
+      }
+    }
+    return field.isEmpty() ? Optional.empty() : Optional.of(field + describeExpectedValue(targetType(ex)));
+  }
+
+  private static Class<?> targetType(DatabindException ex) {
+    if (ex instanceof MismatchedInputException mismatchedInput) {
+      return mismatchedInput.getTargetType();
+    }
+    if (ex instanceof ValueInstantiationException valueInstantiation && valueInstantiation.getType() != null) {
+      return valueInstantiation.getType().getRawClass();
+    }
+    return null;
+  }
+
+  private static String describeExpectedValue(Class<?> type) {
+    if (UUID.class.equals(type)) {
+      return " must be a valid UUID";
+    }
+    if (type != null && type.isEnum()) {
+      return " must be one of " + Arrays.toString(type.getEnumConstants());
+    }
+    return " has an invalid value";
   }
 
   private void logExceptionMessage(Exception ex) {

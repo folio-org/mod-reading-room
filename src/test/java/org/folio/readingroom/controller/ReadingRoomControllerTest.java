@@ -703,7 +703,10 @@ class ReadingRoomControllerTest extends BaseIT {
       .andExpect(jsonPath("$.errors[*].code", everyItem(is("VALIDATION_ERROR"))))
       .andExpect(jsonPath("$.errors[*].message", containsInAnyOrder("readingRoomId must not be null",
         "readingRoomName must not be null", "servicePointId must not be null", "userId must not be null",
-        "patronId must not be null", "action must not be null")));
+        "patronId must not be null", "action must not be null")))
+      .andExpect(jsonPath("$.errors[*].parameters[0].key", containsInAnyOrder("readingRoomId", "readingRoomName",
+        "servicePointId", "userId", "patronId", "action")))
+      .andExpect(jsonPath("$.errors[*].parameters[0].value", everyItem(is("null"))));
     assertAccessLogCount(0);
   }
 
@@ -718,7 +721,10 @@ class ReadingRoomControllerTest extends BaseIT {
       postAccessLogJson(READING_ROOM_ID, json.toString())
         .andExpect(status().is(422))
         .andExpect(jsonPath("$.total_records", is(1)))
-        .andExpect(jsonPath("$.errors[0].message", is(field + " must not be null")));
+        .andExpect(jsonPath("$.errors[0].message", is(field + " must not be null")))
+        .andExpect(jsonPath("$.errors[0].parameters", hasSize(1)))
+        .andExpect(jsonPath("$.errors[0].parameters[0].key", is(field)))
+        .andExpect(jsonPath("$.errors[0].parameters[0].value", is("null")));
     }
     assertAccessLogCount(0);
   }
@@ -728,7 +734,9 @@ class ReadingRoomControllerTest extends BaseIT {
     prepareReadingRoom();
     postAccessLog(createAccessLog(UUID.randomUUID(), ALLOWED).readingRoomName(""), defaultHeaders())
       .andExpect(status().is(422))
-      .andExpect(jsonPath("$.errors[0].message", is("readingRoomName size must be between 1 and 2147483647")));
+      .andExpect(jsonPath("$.errors[0].message", is("readingRoomName size must be between 1 and 2147483647")))
+      .andExpect(jsonPath("$.errors[0].parameters[0].key", is("readingRoomName")))
+      .andExpect(jsonPath("$.errors[0].parameters[0].value", is("")));
     assertAccessLogCount(0);
   }
 
@@ -785,7 +793,7 @@ class ReadingRoomControllerTest extends BaseIT {
   void testCreateAccessLogWithMalformedUuid_returns400NamingField() throws Exception {
     prepareReadingRoom();
     var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("userId", "abc");
-    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "userId must be a valid UUID");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "userId", "userId must be a valid UUID");
     assertAccessLogCount(0);
   }
 
@@ -793,21 +801,23 @@ class ReadingRoomControllerTest extends BaseIT {
   void testCreateAccessLogWithNumberAsUuid_returns400NamingField() throws Exception {
     prepareReadingRoom();
     var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("userId", 5);
-    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "userId must be a valid UUID");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "userId", "userId must be a valid UUID");
   }
 
   @Test
   void testCreateAccessLogWithUnknownAction_returns400NamingField() throws Exception {
     prepareReadingRoom();
     var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("action", "MAYBE");
-    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "action must be one of [ALLOWED, DENIED]");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "action",
+      "action must be one of [ALLOWED, DENIED]");
   }
 
   @Test
   void testCreateAccessLogWithLowercaseAction_returns400NamingField() throws Exception {
     prepareReadingRoom();
     var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED)).put("action", "allowed");
-    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "action must be one of [ALLOWED, DENIED]");
+    assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()), "action",
+      "action must be one of [ALLOWED, DENIED]");
   }
 
   @Test
@@ -816,7 +826,7 @@ class ReadingRoomControllerTest extends BaseIT {
     var json = accessLogJson(createAccessLog(UUID.randomUUID(), ALLOWED));
     json.putObject("metadata").put("createdByUserId", "abc");
     assertBadRequest(postAccessLogJson(READING_ROOM_ID, json.toString()),
-      "metadata.createdByUserId must be a valid UUID");
+      "metadata.createdByUserId", "metadata.createdByUserId must be a valid UUID");
   }
 
   @Test
@@ -835,7 +845,8 @@ class ReadingRoomControllerTest extends BaseIT {
     postAccessLogJson(READING_ROOM_ID, brokenJson)
       .andExpect(status().isBadRequest())
       .andExpect(jsonPath("$.errors[0].code", is("VALIDATION_ERROR")))
-      .andExpect(jsonPath("$.errors[0].message", startsWith("JSON parse error")));
+      .andExpect(jsonPath("$.errors[0].message", startsWith("JSON parse error")))
+      .andExpect(jsonPath("$.errors[0].parameters").isEmpty());
   }
 
   @Test
@@ -849,7 +860,7 @@ class ReadingRoomControllerTest extends BaseIT {
         .content(json.toString())
         .headers(defaultHeaders())
         .contentType(MediaType.APPLICATION_JSON)
-        .accept(MediaType.APPLICATION_JSON)), "id must be a valid UUID");
+        .accept(MediaType.APPLICATION_JSON)), "id", "id must be a valid UUID");
   }
 
   @Test
@@ -1172,10 +1183,13 @@ class ReadingRoomControllerTest extends BaseIT {
       .andExpect(jsonPath("$.totalRecords", is(expected)));
   }
 
-  private static void assertBadRequest(ResultActions result, String message) throws Exception {
+  private static void assertBadRequest(ResultActions result, String field, String message) throws Exception {
     result.andExpect(status().isBadRequest())
       .andExpect(jsonPath("$.errors[0].code", is("VALIDATION_ERROR")))
-      .andExpect(jsonPath("$.errors[0].message", is(message)));
+      .andExpect(jsonPath("$.errors[0].message", is(message)))
+      .andExpect(jsonPath("$.errors[0].parameters", hasSize(1)))
+      .andExpect(jsonPath("$.errors[0].parameters[0].key", is(field)))
+      .andExpect(jsonPath("$.errors[0].parameters[0].value").doesNotExist());
   }
 
   private static String okapiUserId() {

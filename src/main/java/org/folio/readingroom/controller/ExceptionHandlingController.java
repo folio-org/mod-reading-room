@@ -5,15 +5,17 @@ import static org.folio.readingroom.utils.ErrorHelper.ErrorCode.DUPLICATE_ERROR;
 import static org.folio.readingroom.utils.ErrorHelper.ErrorCode.INTERNAL_SERVER_ERROR;
 import static org.folio.readingroom.utils.ErrorHelper.ErrorCode.NOT_FOUND_ERROR;
 import static org.folio.readingroom.utils.ErrorHelper.ErrorCode.VALIDATION_ERROR;
+import static org.folio.readingroom.utils.ErrorHelper.createError;
+import static org.folio.readingroom.utils.ErrorHelper.createErrors;
 import static org.folio.readingroom.utils.ErrorHelper.createExternalError;
 import static org.folio.readingroom.utils.ErrorHelper.createInternalError;
 
 import java.util.Arrays;
-import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.log4j.Log4j2;
 import org.folio.readingroom.domain.dto.Error;
 import org.folio.readingroom.domain.dto.Errors;
+import org.folio.readingroom.domain.dto.Parameter;
 import org.folio.readingroom.exception.IdMismatchException;
 import org.folio.readingroom.exception.ResourceAlreadyExistException;
 import org.folio.readingroom.exception.ServicePointException;
@@ -97,13 +99,16 @@ public class ExceptionHandlingController {
   @ExceptionHandler(HttpMessageNotReadableException.class)
   public Errors handleHttpMessageNotReadableException(HttpMessageNotReadableException ex) {
     logExceptionMessage(ex);
-    var message = Optional.ofNullable(ex.getCause())
-      // only a value Jackson could not bind names a field; a JSON syntax error keeps the parser's own message
-      .filter(DatabindException.class::isInstance)
-      .map(DatabindException.class::cast)
-      .flatMap(ExceptionHandlingController::describeInvalidField)
-      .orElseGet(ex::getMessage);
-    return createExternalError(message, VALIDATION_ERROR);
+    // only a value Jackson could not bind names a field; a JSON syntax error keeps the parser's own message
+    if (ex.getCause() instanceof DatabindException databindException) {
+      var field = fieldPath(databindException);
+      if (!field.isEmpty()) {
+        var message = field + describeExpectedValue(targetType(databindException));
+        return createErrors(createError(message, ErrorHelper.ErrorType.EXTERNAL, VALIDATION_ERROR)
+          .addParametersItem(new Parameter().key(field)));
+      }
+    }
+    return createExternalError(ex.getMessage(), VALIDATION_ERROR);
   }
 
   @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -116,7 +121,8 @@ public class ExceptionHandlingController {
         // Extract the error message from MethodArgumentNotValidException
         .message(error.getField() + " " +  error.getDefaultMessage())
         .type(ErrorHelper.ErrorType.EXTERNAL.getTypeCode())
-        .code(VALIDATION_ERROR.name()))
+        .code(VALIDATION_ERROR.name())
+        .addParametersItem(new Parameter().key(error.getField()).value(String.valueOf(error.getRejectedValue()))))
       .toList();
 
     return new Errors()
@@ -150,10 +156,11 @@ public class ExceptionHandlingController {
   }
 
   /**
-   * Names the field Jackson could not read, such as {@code userId must be a valid UUID}, so that the response
-   * neither leaves the field out nor shows Java class names. Empty when the error has no field path.
+   * Returns the path of the field Jackson could not read, such as {@code userId} or
+   * {@code metadata.createdByUserId}, so that the response neither leaves the field out nor shows Java class names.
+   * Empty when the error has no field path.
    */
-  private static Optional<String> describeInvalidField(DatabindException ex) {
+  private static String fieldPath(DatabindException ex) {
     var field = new StringBuilder();
     for (var reference : ex.getPath()) {
       if (reference.getPropertyName() != null) {
@@ -162,7 +169,7 @@ public class ExceptionHandlingController {
         field.append('[').append(reference.getIndex()).append(']');
       }
     }
-    return field.isEmpty() ? Optional.empty() : Optional.of(field + describeExpectedValue(targetType(ex)));
+    return field.toString();
   }
 
   private static Class<?> targetType(DatabindException ex) {

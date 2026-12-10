@@ -13,6 +13,7 @@ AccessLog:
     readingRoomName:
       description: "Name of a reading room"
       type: string
+      minLength: 1
     servicePointId:
       description: "Id of a servicePoint which is associated with the reading room"
       type: string
@@ -34,6 +35,13 @@ AccessLog:
     metadata:
       type: object
       $ref: "common.yaml#/Metadata"
+  required:
+    - "readingRoomId"
+    - "readingRoomName"
+    - "servicePointId"
+    - "userId"
+    - "patronId"
+    - "action"
 
 AccessLogCollection:
   type: "object"

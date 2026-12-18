@@ -15,6 +15,7 @@ import static org.folio.readingroom.utils.HelperUtils.SERVICE_POINT_NAME2;
 import static org.folio.readingroom.utils.HelperUtils.createAccessLog;
 import static org.folio.readingroom.utils.HelperUtils.createReadingRoom;
 import static org.folio.readingroom.utils.HelperUtils.createServicePoint;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.everyItem;
@@ -62,6 +63,8 @@ class ReadingRoomControllerTest extends BaseIT {
 
   private static final String UTC_MILLIS_PATTERN = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z";
   private static final String UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  private static final String CREATED_DATE_RANGE =
+    "createdDate>=2025-01-10T00:00:00 and createdDate<2025-01-20T00:00:00";
 
   @Autowired
   private ReadingRoomRepository readingRoomRepository;
@@ -1122,6 +1125,55 @@ class ReadingRoomControllerTest extends BaseIT {
     }
   }
 
+  @Test
+  void testGetAccessLogsByCreatedDateRange_returnsEntriesWithinRange() throws Exception {
+    prepareReadingRoom();
+    insertAccessLog("2025-01-09T23:59:59");
+    var atLowerBound = insertAccessLog("2025-01-10T00:00:00");
+    var insideRange = insertAccessLog("2025-01-15T12:00:00");
+    // the upper bound is exclusive
+    insertAccessLog("2025-01-20T00:00:00");
+
+    assertThat(getAccessLogIds(CREATED_DATE_RANGE), containsInAnyOrder(atLowerBound, insideRange));
+  }
+
+  @Test
+  void testGetAccessLogsByCreatedDateRangeAndExistingFilter_returnsEntriesMatchingBoth() throws Exception {
+    prepareReadingRoom();
+    var otherRoomId = UUID.randomUUID();
+    createReadingRoomWithServicePoint(otherRoomId, SERVICE_POINT_ID2);
+    // in the range, but nothing else matches
+    insertAccessLog("2025-01-15T12:00:00",
+      createAccessLog(UUID.randomUUID(), otherRoomId, SERVICE_POINT_ID2, READING_ROOM_NAME, ALLOWED));
+    var matching = createAccessLog(UUID.randomUUID(), DENIED);
+    insertAccessLog("2025-01-15T12:00:00", matching);
+    // everything else matches, but it is out of the range
+    insertAccessLog("2025-01-20T00:00:00",
+      createAccessLog(UUID.randomUUID(), DENIED).userId(matching.getUserId()).patronId(matching.getPatronId()));
+
+    var filters = List.of("readingRoomId==" + READING_ROOM_ID, "servicePointId==" + SERVICE_POINT_ID1,
+      "userId==" + matching.getUserId(), "patronId==" + matching.getPatronId(), "action==DENIED");
+    for (var filter : filters) {
+      assertEquals(List.of(matching.getId().toString()),
+        getAccessLogIds(filter + " and " + CREATED_DATE_RANGE), filter);
+    }
+  }
+
+  @Test
+  void testGetAccessLogsByCreatedDateRangeSortedByCreatedDate_returnsEntriesInOrder() throws Exception {
+    prepareReadingRoom();
+    insertAccessLog("2025-01-20T00:00:00");
+    // stored neither in ascending nor in descending order
+    var middle = insertAccessLog("2025-01-15T12:00:00");
+    var oldest = insertAccessLog("2025-01-10T00:00:00");
+    var newest = insertAccessLog("2025-01-19T23:59:59");
+
+    assertEquals(List.of(oldest, middle, newest),
+      getAccessLogIds(CREATED_DATE_RANGE + " sortby createdDate/sort.ascending"));
+    assertEquals(List.of(newest, middle, oldest),
+      getAccessLogIds(CREATED_DATE_RANGE + " sortby createdDate/sort.descending"));
+  }
+
   private void createReadingRoomWithServicePoint(UUID readingRoomId, UUID servicePointId) throws Exception {
     var readingRoom = createReadingRoom(readingRoomId, false);
     readingRoom.servicePoints(Set.of(createServicePoint(servicePointId, SERVICE_POINT_NAME1)));
@@ -1202,6 +1254,21 @@ class ReadingRoomControllerTest extends BaseIT {
         + "(id, user_id, patron_id, reading_room_id, action, created_date) "
         + "VALUES (?, ?, ?, ?, 'ALLOWED', TIMESTAMP '2025-01-15 10:20:30.123456')",
       id, UUID.randomUUID(), UUID.randomUUID(), READING_ROOM_ID);
+  }
+
+  private String insertAccessLog(String createdDate) {
+    return insertAccessLog(createdDate, createAccessLog(UUID.randomUUID(), ALLOWED));
+  }
+
+  /** Stores the entry with SQL, because auditing always sets the created date to the current time. */
+  private String insertAccessLog(String createdDate, AccessLog accessLog) {
+    var schema = folioModuleMetadata.getDBSchemaName(TENANT);
+    new JdbcTemplate(dataSource).update("INSERT INTO " + schema + ".access_log "
+        + "(id, user_id, patron_id, reading_room_id, reading_room_name, service_point_id, action, created_date) "
+        + "VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS timestamp))",
+      accessLog.getId(), accessLog.getUserId(), accessLog.getPatronId(), accessLog.getReadingRoomId(),
+      accessLog.getReadingRoomName(), accessLog.getServicePointId(), accessLog.getAction().getValue(), createdDate);
+    return accessLog.getId().toString();
   }
 
   private void removeReadingRoomIfExists() {

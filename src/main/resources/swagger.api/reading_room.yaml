@@ -91,6 +91,12 @@ paths:
   /reading-room/access-log:
     get:
       summary: Get list of access logs entries based on Cql query
+      description: >-
+        Search and sort by `id`, `readingRoomId`, `readingRoomName`, `servicePointId`, `userId`, `patronId`, `action`
+        and `createdDate` (not `updatedDate`). Dates are full ISO 8601 date-times in UTC, without an offset. Sort with
+        `sort.ascending` or `sort.descending`; without `sortBy` the order is not defined. For example,
+        `?query=createdDate>=2026-01-01T00:00:00 and createdDate<2026-02-01T00:00:00 and patronId==<id>
+        sortBy createdDate/sort.descending&offset=0&limit=100`
       operationId: getAccessLogsByCqlQuery
       parameters:
         - $ref: '#/components/parameters/cqlQuery'
@@ -143,13 +149,13 @@ components:
       content:
         application/json:
           schema:
-            $ref: "schemas/common.yaml#/Error"
+            $ref: "schemas/common.yaml#/Errors"
     BadRequest:
       description: Bad request
       content:
         application/json:
           schema:
-            $ref: "schemas/common.yaml#/Error"
+            $ref: "schemas/common.yaml#/Errors"
     Conflict:
       description: Validation errors
       content:
@@ -167,12 +173,21 @@ components:
         application/json:
           schema:
             $ref: 'schemas/common.yaml#/Errors'
+          example:
+            errors:
+              - message: "userId must not be null"
+                type: "-1"
+                code: "VALIDATION_ERROR"
+                parameters:
+                  - key: "userId"
+                    value: "null"
+            total_records: 1
     InternalServerError:
       description: Internal server error
       content:
         application/json:
           schema:
-            $ref: "schemas/common.yaml#/Error"
+            $ref: "schemas/common.yaml#/Errors"
     readingRoomCollectionResponse:
       description: Collection of readingroom Object
       content:

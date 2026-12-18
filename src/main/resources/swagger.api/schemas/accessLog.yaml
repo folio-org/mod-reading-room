@@ -1,13 +1,15 @@
 AccessLog:
-  description: "Access log"
+  description: >-
+    Access log. `metadata` is set by the system, and any `metadata` sent in a request is ignored.
+    Its dates are ISO 8601 in UTC.
   type: object
   properties:
     id:
-      description: "A unique access log identifier"
+      description: "A unique access log identifier. If omitted, the system generates one and returns it"
       type: string
       format: "UUID"
     readingRoomId:
-      description: "Id of a reading room"
+      description: "Id of a reading room. Must match the reading room in the URL"
       type: string
       format: "UUID"
     readingRoomName:
@@ -19,11 +21,11 @@ AccessLog:
       type: string
       format: "UUID"
     userId:
-      description: "Id of a user who allows or denies the user from accessing the reading room"
+      description: "Id of a staff user who allows or denies the patron from accessing the reading room"
       type: string
       format: "UUID"
     patronId:
-      description: "Id of a user who wants to access the reading room"
+      description: "Id of a patron who wants to access the reading room"
       type: string
       format: "UUID"
     action:
@@ -42,6 +44,19 @@ AccessLog:
     - "userId"
     - "patronId"
     - "action"
+  example:
+    id: "3f2a6c1e-8b4d-4e7a-9c5f-2d1b0a9e8f71"
+    readingRoomId: "7a5abc9f-f3d7-4856-b8d7-6712462ca008"
+    readingRoomName: "Special Collections Reading Room"
+    servicePointId: "c4c90014-c8c9-4ade-8f24-b5e313319f4b"
+    userId: "08d51c7a-0f36-4f3d-9e35-d285612a23df"
+    patronId: "2205005b-ca51-4a04-87fd-938eefa8f6df"
+    action: "ALLOWED"
+    metadata:
+      createdDate: "2026-10-09T14:03:22.123Z"
+      createdByUserId: "08d51c7a-0f36-4f3d-9e35-d285612a23df"
+      updatedDate: "2026-10-09T14:03:22.123Z"
+      updatedByUserId: "08d51c7a-0f36-4f3d-9e35-d285612a23df"
 
 AccessLogCollection:
   type: "object"
@@ -53,7 +68,9 @@ AccessLogCollection:
       items:
         $ref: "accessLog.yaml#/AccessLog"
     totalRecords:
+      description: "Number of entries that match the query, on all pages"
       type: "integer"
+      example: 1
   additionalProperties: false
   required:
     - "accessLogs"

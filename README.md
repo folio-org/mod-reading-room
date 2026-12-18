@@ -19,6 +19,7 @@ Version 2.0. See the file "[LICENSE](LICENSE)" for more information.
   - [Issue tracker](#issue-tracker)
   - [API documentation](#api-documentation)
   - [Code analysis](#code-analysis)
+  - [Access log](#access-log)
   - [Other documentation](#other-documentation)
 
 ## Introduction
@@ -44,7 +45,7 @@ Reading Room Access API provides the following URLs:
 
 ### Compiling
 
-Compile with
+Requires Java 21. Compile with
 ```shell
 mvn clean install
 ```
@@ -52,8 +53,6 @@ mvn clean install
 ### Running it
 
 Run locally on listening port 8081 (default listening port):
-
-Using Docker to run the local stand-alone instance:
 
 ```shell
 DB_HOST=localhost DB_PORT=5432 DB_DATABASE=okapi_modules DB_USERNAME=folio_admin DB_PASSWORD=folio_admin \
@@ -77,17 +76,17 @@ requires and provides, the permissions, and the additional module metadata.
 
 | Name                   |    Default value    | Description                                                                                                                                                                |
 |:-----------------------|:-------------------:|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| DB_HOST                |      postgres       | Postgres hostname                                                                                                                                                          |
+| DB_HOST                |      localhost      | Postgres hostname                                                                                                                                                          |
 | DB_PORT                |        5432         | Postgres port                                                                                                                                                              |
-| DB_USERNAME            |     folio_admin     | Postgres username                                                                                                                                                          |
-| DB_PASSWORD            |          -          | Postgres username password                                                                                                                                                 |
-| DB_DATABASE            |    okapi_modules    | Postgres database name                                                                                                                                                     |
+| DB_USERNAME            |      postgres       | Postgres username                                                                                                                                                          |
+| DB_PASSWORD            |      postgres       | Postgres username password                                                                                                                                                 |
+| DB_DATABASE            |         db          | Postgres database name                                                                                                                                                     |
 | ACTUATOR\_EXPOSURE     | health,info,loggers | Back End Module Health Check Protocol                                                                                                                                      |
 ## Additional information
 
 ### Issue tracker
 
-See project [MODRR](https://folio-org.atlassian.net/browse/UXPROD-4663)
+See project [MODRR](https://folio-org.atlassian.net/browse/MODRR)
 at the [FOLIO issue tracker](https://dev.folio.org/guidelines/issue-tracker).
 
 ### ModuleDescriptor
@@ -102,6 +101,28 @@ This module's [API documentation](https://dev.folio.org/reference/api/#mod-readi
 ### Code analysis
 
 [SonarQube analysis](https://sonarcloud.io/project/overview?id=org.folio:mod-reading-room).
+
+### Access log
+
+An access log entry records that a staff user allowed or denied a patron access to a reading room.
+
+| Field             | Required | Description                                               |
+|-------------------|:--------:|-----------------------------------------------------------|
+| `id`              |    no    | Generated if omitted                                      |
+| `readingRoomId`   |   yes    | Must match the reading room in the URL                    |
+| `readingRoomName` |   yes    | Name of the reading room                                  |
+| `servicePointId`  |   yes    | Service point where the entry was recorded                |
+| `userId`          |   yes    | Staff user who allowed or denied access                   |
+| `patronId`        |   yes    | Patron who asked to enter the reading room                |
+| `action`          |   yes    | `ALLOWED` or `DENIED`                                     |
+| `metadata`        |    -     | Set by the module, ignored in requests. Dates are in UTC  |
+
+`GET /reading-room/access-log` can search and sort by every field above except `metadata`, and by `createdDate`.
+For example, one patron's entries from January 2026, newest first:
+
+```
+createdDate>=2026-01-01T00:00:00 and createdDate<2026-02-01T00:00:00 and patronId==<id> sortBy createdDate/sort.descending
+```
 
 ## Other documentation
 

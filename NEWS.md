@@ -11,6 +11,7 @@
 * Set "permissions: contents: read" in maven.yml ([FOLIO-4553](https://folio-org.atlassian.net/browse/FOLIO-4553))
 
 ### Tech Debt
+* Add tests for access log search by created date range ([MODRR-50](https://folio-org.atlassian.net/browse/MODRR-50))
 
 ### Dependencies
 

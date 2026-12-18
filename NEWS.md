@@ -3,6 +3,7 @@
 ### Breaking changes
 
 ### Features
+* Add DeployConfig.json (ADR-0013 Configuration Management) ([MODRR-44](https://folio-org.atlassian.net/browse/MODRR-44))
 * Add metadata to access log POST and GET responses ([MODRR-49](https://folio-org.atlassian.net/browse/MODRR-49))
 
 ### Bug fixes
